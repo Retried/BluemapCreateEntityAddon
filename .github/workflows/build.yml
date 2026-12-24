@@ -29,3 +29,44 @@ jobs:
         with:
           name: ${{ github.event.repository.name }}-${{ github.sha }}
           path: build/libs/*.jar
+
+  release:
+    name: Release
+    # Every push to a BlueMapAddon* branch becomes a GitHub release with the addon jar
+    # ('[no release]' in the commit message skips it)
+    if: >-
+      github.event_name == 'push' &&
+      startsWith(github.ref, 'refs/heads/BlueMapAddon') &&
+      !contains(github.event.head_commit.message, '[no release]')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ github.event.repository.name }}-${{ github.sha }}
+          path: release
+
+      - name: Create release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.ref_name }}
+          BUILD: ${{ github.run_number }}
+        run: |
+          JAR=$(ls release/createentityaddon-*.jar | head -n 1)
+          VERSION=$(basename "$JAR" .jar)
+          VERSION=${VERSION#createentityaddon-}
+
+          # Each branch targets a different BlueMap version: only the newest one is marked as the latest release
+          NEWEST=$(git ls-remote --heads "$GITHUB_SERVER_URL/$GH_REPO" 'BlueMapAddon*' | sed 's|.*refs/heads/||' | sort -V | tail -n 1)
+          LATEST=false
+          if [ "$BRANCH" = "$NEWEST" ]; then LATEST=true; fi
+
+          gh release create "v$VERSION-build.$BUILD" "$JAR" \
+            --target "$GITHUB_SHA" \
+            --title "Create Entity Addon $VERSION (build $BUILD)" \
+            --notes "Built from branch \`$BRANCH\`, commit $GITHUB_SHA. Put the jar into BlueMap's packs folder." \
+            --latest="$LATEST"
